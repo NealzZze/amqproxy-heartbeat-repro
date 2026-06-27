@@ -1,0 +1,87 @@
+name: amqproxy-heartbeat-repro
+
+services:
+  rabbitmq:
+    image: rabbitmq:${RABBITMQ_VERSION:-4.3.2}-management
+    container_name: repro-rabbitmq
+    hostname: repro-rabbitmq
+    volumes:
+      - ./rabbitmq/rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  amqproxy:
+    image: cloudamqp/amqproxy:${AMQPROXY_VERSION:-v3.1.3}
+    container_name: repro-amqproxy
+    command: ["--listen=0.0.0.0", "--port=5673", "amqp://guest:guest@rabbitmq:5672"]
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+
+  consumer:
+    build: ./client
+    image: amqproxy-repro-client
+    container_name: repro-consumer
+    command: ["php", "consumer.php"]
+    environment:
+      RABBIT_HOST: amqproxy
+      RABBIT_PORT: "5673"
+      HEARTBEAT: "0"
+      PREFETCH: "${PREFETCH:-10000}"
+      BATCH_SIZE: "${BATCH_SIZE:-10000}"
+    depends_on:
+      amqproxy:
+        condition: service_started
+    restart: unless-stopped
+
+  publisher:
+    build: ./client
+    image: amqproxy-repro-client
+    container_name: repro-publisher
+    command: ["php", "publisher.php"]
+    environment:
+      RABBIT_HOST: rabbitmq
+      RABBIT_PORT: "5672"
+      RATE: "${RATE:-10}"
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+
+  # the same consumer pointed straight at rabbitmq, to show it only breaks via amqproxy.
+  # run: docker compose --profile control up consumer-direct consumer-direct-hb
+  consumer-direct:
+    build: ./client
+    image: amqproxy-repro-client
+    container_name: repro-consumer-direct
+    command: ["php", "consumer.php"]
+    profiles: ["control"]
+    environment:
+      RABBIT_HOST: rabbitmq
+      RABBIT_PORT: "5672"
+      HEARTBEAT: "0"
+      PREFETCH: "${PREFETCH:-10000}"
+      BATCH_SIZE: "${BATCH_SIZE:-10000}"
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    restart: unless-stopped
+
+  consumer-direct-hb:
+    build: ./client
+    image: amqproxy-repro-client
+    container_name: repro-consumer-direct-hb
+    command: ["php", "consumer.php"]
+    profiles: ["control"]
+    environment:
+      RABBIT_HOST: rabbitmq
+      RABBIT_PORT: "5672"
+      HEARTBEAT: "5"
+      PREFETCH: "${PREFETCH:-10000}"
+      BATCH_SIZE: "${BATCH_SIZE:-10000}"
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    restart: unless-stopped
